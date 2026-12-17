@@ -390,7 +390,8 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin implements HasTaskSch
      */
     public function extractDoi(string $rawCitation): ?string
     {
-        if (!preg_match('/(doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)(10[.][0-9]{4,}\/[^\s"<>]+)/i', $rawCitation, $matches)) {
+        // Old DOIs can contain a part like <0130:DNF> or <::AID-CNCR1>. They are matched whole and refused below, so that no cut DOI is returned.
+        if (!preg_match('/(doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)(10[.][0-9]{4,}\/(?:[^\s"<>]|<(?:[a-z]?[0-9][\w-]*)?:[\w:-]*>)+)/i', $rawCitation, $matches)) {
             return null;
         }
         $isLink = stripos($matches[1], 'http') === 0;
