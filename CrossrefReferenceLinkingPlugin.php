@@ -247,15 +247,14 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin implements HasTaskSch
                     if (!empty($rawCitation)) {
                         $citationNode = $preliminaryOutput->createElementNS($rfNamespace, 'citation');
                         $citationNode->setAttribute('key', $citation->getId());
-                        // if Crossref DOI already exists for this citation, include it
-                        // else include unstructured raw citation
-                        if ($citation->getData($this->getCitationDoiSettingName())) {
+                        // include the DOI found by Crossref or entered in the reference, if any, and always the unstructured raw citation
+                        if ($doi = $citation->getData($this->getCitationDoiSettingName()) ?: $this->extractDoi($rawCitation)) {
                             $node = $preliminaryOutput->createElementNS($rfNamespace, 'doi');
-                            $node->appendChild($preliminaryOutput->createTextNode($citation->getData($this->getCitationDoiSettingName())));
-                        } else {
-                            $node = $preliminaryOutput->createElementNS($rfNamespace, 'unstructured_citation');
-                            $node->appendChild($preliminaryOutput->createTextNode($rawCitation));
+                            $node->appendChild($preliminaryOutput->createTextNode($doi));
+                            $citationNode->appendChild($node);
                         }
+                        $node = $preliminaryOutput->createElementNS($rfNamespace, 'unstructured_citation');
+                        $node->appendChild($preliminaryOutput->createTextNode($rawCitation));
                         $citationNode->appendChild($node);
                         $citationListNode->appendChild($citationNode);
                     }
@@ -362,12 +361,52 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin implements HasTaskSch
         /** @var string $output */
         $output = &$params[2];
 
-        if ($citation->getData($this->getCitationDoiSettingName())) {
-            $crossrefFullUrl = 'https://doi.org/' . $citation->getData($this->getCitationDoiSettingName());
+        $crossrefDoi = $citation->getData($this->getCitationDoiSettingName());
+        $rawCitation = (string) $citation->getRawCitation();
+        // Display the DOI only if the citation does not already contain it, to avoid duplicate DOIs on the page
+        if ($crossrefDoi && !$this->containsDoi($rawCitation, $crossrefDoi)) {
+            $crossrefFullUrl = 'https://doi.org/' . $crossrefDoi;
             $smarty->assign('crossrefFullUrl', $crossrefFullUrl);
             $output .= $smarty->fetch($this->getTemplateResource('displayDOI.tpl'));
         }
         return Hook::CONTINUE;
+    }
+
+    /**
+     * Whether the raw citation contains exactly this DOI, not only a longer one that begins with it
+     * (e.g. the DOI of a chapter begins with the DOI of its book).
+     */
+    public function containsDoi(string $rawCitation, string $doi): bool
+    {
+        // Only punctuation may follow the DOI. Links can contain the DOI percent-encoded.
+        $regex = '/' . preg_quote($doi, '/') . '(?![^\s"<>]*[^\s"<>.,;:)\]\/])/i';
+        return (bool) preg_match($regex, rawurldecode($rawCitation));
+    }
+
+    /**
+     * Extract a DOI, written as doi:10.… or as a doi.org link, from the raw citation.
+     *
+     * @see https://www.crossref.org/blog/dois-and-matching-regular-expressions/
+     */
+    public function extractDoi(string $rawCitation): ?string
+    {
+        if (!preg_match('/(doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)(10[.][0-9]{4,}\/[^\s"<>]+)/i', $rawCitation, $matches)) {
+            return null;
+        }
+        $isLink = stripos($matches[1], 'http') === 0;
+        $doi = $isLink ? rawurldecode($matches[2]) : $matches[2];
+        // DOIs may contain these characters, so only a ")" or "]" closing a bracket opened before the DOI is removed
+        while ($doi !== '') {
+            $char = substr($doi, -1);
+            $closesOuterBracket = ($char === ')' && substr_count($doi, ')') > substr_count($doi, '('))
+                || ($char === ']' && substr_count($doi, ']') > substr_count($doi, '['));
+            if (!in_array($char, ['.', ',', ';', ':']) && !$closesOuterBracket) {
+                break;
+            }
+            $doi = substr($doi, 0, -1);
+        }
+        $doi = trim($doi, ' ./');
+        return preg_match('/^10[.][0-9]{4,}\/[^\s"<>]+$/iu', $doi) ? $doi : null;
     }
 
     /**
