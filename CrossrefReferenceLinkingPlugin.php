@@ -379,8 +379,8 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin
 
         $crossrefDoi = $citation->getData($this->getCitationDoiSettingName());
         $rawCitation = (string) $citation->getRawCitation();
-        // Display the DOI only if the citation does not already contain a DOI, to avoid duplicate DOIs on the page
-        if ($crossrefDoi && stripos($rawCitation, $crossrefDoi) === false && !$this->extractDoi($rawCitation)) {
+        // Display the DOI only if the citation does not already contain it, to avoid duplicate DOIs on the page
+        if ($crossrefDoi && stripos($rawCitation, $crossrefDoi) === false) {
             $crossrefFullUrl = 'https://doi.org/' . $crossrefDoi;
             $smarty->assign('crossrefFullUrl', $crossrefFullUrl);
             $output .= $smarty->fetch($this->getTemplateResource('displayDOI.tpl'));
