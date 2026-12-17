@@ -364,12 +364,23 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin implements HasTaskSch
         $crossrefDoi = $citation->getData($this->getCitationDoiSettingName());
         $rawCitation = (string) $citation->getRawCitation();
         // Display the DOI only if the citation does not already contain it, to avoid duplicate DOIs on the page
-        if ($crossrefDoi && stripos($rawCitation, $crossrefDoi) === false) {
+        if ($crossrefDoi && !$this->containsDoi($rawCitation, $crossrefDoi)) {
             $crossrefFullUrl = 'https://doi.org/' . $crossrefDoi;
             $smarty->assign('crossrefFullUrl', $crossrefFullUrl);
             $output .= $smarty->fetch($this->getTemplateResource('displayDOI.tpl'));
         }
         return Hook::CONTINUE;
+    }
+
+    /**
+     * Whether the raw citation contains exactly this DOI, not only a longer one that begins with it
+     * (e.g. the DOI of a chapter begins with the DOI of its book).
+     */
+    public function containsDoi(string $rawCitation, string $doi): bool
+    {
+        // Only punctuation may follow the DOI. Links can contain the DOI percent-encoded.
+        $regex = '/' . preg_quote($doi, '/') . '(?![^\s"<>]*[^\s"<>.,;:)\]\/])/i';
+        return (bool) preg_match($regex, rawurldecode($rawCitation));
     }
 
     /**
@@ -379,21 +390,23 @@ class CrossrefReferenceLinkingPlugin extends GenericPlugin implements HasTaskSch
      */
     public function extractDoi(string $rawCitation): ?string
     {
-        if (!preg_match('/(?:doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)(10[.][0-9]{4,}\/[^\s"<>]+)/i', $rawCitation, $matches)) {
+        if (!preg_match('/(doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)(10[.][0-9]{4,}\/[^\s"<>]+)/i', $rawCitation, $matches)) {
             return null;
         }
-        $doi = $matches[1];
-        // DOIs may contain these characters, so only a ")" closing a parenthesis opened before the DOI is removed
+        $isLink = stripos($matches[1], 'http') === 0;
+        $doi = $isLink ? rawurldecode($matches[2]) : $matches[2];
+        // DOIs may contain these characters, so only a ")" or "]" closing a bracket opened before the DOI is removed
         while ($doi !== '') {
             $char = substr($doi, -1);
-            $closesOuterParenthesis = $char === ')' && substr_count($doi, ')') > substr_count($doi, '(');
-            if (!in_array($char, ['.', ',', ';', ':']) && !$closesOuterParenthesis) {
+            $closesOuterBracket = ($char === ')' && substr_count($doi, ')') > substr_count($doi, '('))
+                || ($char === ']' && substr_count($doi, ']') > substr_count($doi, '['));
+            if (!in_array($char, ['.', ',', ';', ':']) && !$closesOuterBracket) {
                 break;
             }
             $doi = substr($doi, 0, -1);
         }
         $doi = trim($doi, ' ./');
-        return preg_match('/^10[.][0-9]{4,}\/[^\s"<>]+$/i', $doi) ? $doi : null;
+        return preg_match('/^10[.][0-9]{4,}\/[^\s"<>]+$/iu', $doi) ? $doi : null;
     }
 
     /**
